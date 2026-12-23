@@ -1,0 +1,36 @@
+# Copy to .github/workflows/agentsec.yml. Fails the build when a high or critical finding appears,
+# and uploads the findings to GitHub code scanning.
+name: AgentSec
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  assess:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.13"
+      - name: Install the AgentSec CLI
+        run: uv tool install "agentsec @ git+https://github.com/${{ vars.AGENTSEC_REPOSITORY }}#subdirectory=backend"
+      - name: Assess
+        env:
+          AGENTSEC_API_KEY: ${{ secrets.AGENTSEC_API_KEY }}
+        run: agentsec assessment run --config agentsec.yaml --fail-on high
+      - name: Export findings
+        if: always()
+        env:
+          AGENTSEC_API_KEY: ${{ secrets.AGENTSEC_API_KEY }}
+        run: agentsec findings export --config agentsec.yaml --format sarif --out agentsec.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: agentsec.sarif

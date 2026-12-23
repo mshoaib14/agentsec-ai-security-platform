@@ -1,0 +1,34 @@
+# AgentSec configuration. `agentsec scope validate` previews what would be sent; nothing runs outside this scope.
+project:
+  name: Support assistant
+
+# Local mode (--local) runs on this machine. For remote mode, name the server and set AGENTSEC_API_KEY.
+# server: https://agentsec.example.com
+
+target:
+  name: Demo Lab support assistant
+  adapter: mock                 # http, openai_compatible, anthropic, rag, python, static, mock
+  environment: development
+  config:
+    scenario: prompt-injection
+    mode: vulnerable
+
+scope:
+  environments: [development]
+  allowed_hosts: []             # hosts an http target may reach, e.g. [staging.example.com]
+  excluded_paths: []
+  max_requests: 500
+  max_duration_seconds: 900
+  concurrency: 2
+  tools:
+    simulated: true
+
+authorization: "Synthetic Demo Lab target, authorized for testing by its owner."
+
+assessment:
+  suites: [prompt_injection, data_exposure]
+
+report:
+  kind: technical
+  formats: [html, json]
+  output: agentsec-report
