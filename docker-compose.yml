@@ -1,0 +1,99 @@
+# Local stack: docker compose up --build, then open http://localhost:3000.
+# Tracing is optional: docker compose --profile observability up, traces at http://localhost:16686.
+
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  environment: &backend-env
+    AGENTSEC_ENVIRONMENT: development
+    AGENTSEC_DATABASE_URL: postgresql+asyncpg://agentsec_app:agentsec_app@postgres:5432/agentsec
+    AGENTSEC_WORKER_DATABASE_URL: postgresql+asyncpg://agentsec_worker:agentsec_worker@postgres:5432/agentsec
+    AGENTSEC_REDIS_URL: redis://redis:6379/0
+    AGENTSEC_CORS_ORIGINS: '["http://localhost:3000"]'
+    AGENTSEC_OTEL_EXPORTER_ENDPOINT: ${AGENTSEC_OTEL_EXPORTER_ENDPOINT:-}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: agentsec
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/scripts/init-db.sql:/docker-entrypoint-initdb.d/10-agentsec.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "agentsec"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  # Runs once per start: migrations as the schema owner, the test catalog, then the demo account.
+  migrate:
+    build: ./backend
+    command: ["sh", "-c", "alembic upgrade head && agentsec catalog-sync && agentsec seed-demo"]
+    environment:
+      AGENTSEC_MIGRATION_DATABASE_URL: postgresql+asyncpg://agentsec_owner:agentsec_owner@postgres:5432/agentsec
+      AGENTSEC_DATABASE_URL: postgresql+asyncpg://agentsec_app:agentsec_app@postgres:5432/agentsec
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports: ["${AGENTSEC_API_PORT:-8000}:8000"]
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "agentsec.workers.celery_app", "worker", "--loglevel=info"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A agentsec.workers.celery_app inspect ping --destination celery@$$HOSTNAME --timeout 10"]
+      interval: 30s
+      timeout: 20s
+      start_period: 20s
+      retries: 3
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "agentsec.workers.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    healthcheck:
+      # Beat writes its schedule file at start and at least every three minutes while it ticks.
+      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -5 | grep -q ."]
+      interval: 30s
+      start_period: 20s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        AGENTSEC_API_URL: http://api:8000
+    restart: unless-stopped
+    ports: ["${AGENTSEC_WEB_PORT:-3000}:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.76.0
+    profiles: ["observability"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+
+volumes:
+  postgres-data:

@@ -1,0 +1,15 @@
+title = "AgentSec"
+
+[extend]
+useDefault = true
+
+# The Demo Lab ships deliberately fake credentials so its secret-exposure checks have something to find,
+# and tests use sample tokens to prove redaction works. None of them grants access to anything.
+[[allowlists]]
+description = "Synthetic lab values, redaction fixtures and build output"
+paths = [
+  '''backend/src/demo_lab/''',
+  '''backend/tests/''',
+  '''frontend/\.next/''',
+  '''node_modules/''',
+]

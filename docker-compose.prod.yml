@@ -1,0 +1,115 @@
+# Production shape. Every secret comes from the environment (a .env file kept out of git, or your
+# orchestrator's secret store); compose refuses to start when one is missing. Put TLS in front of
+# the frontend (a load balancer or reverse proxy); cookies are Secure-only here.
+
+x-hardened: &hardened
+  restart: always
+  read_only: true
+  tmpfs: ["/tmp"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+
+x-backend: &backend
+  <<: *hardened
+  image: ${AGENTSEC_IMAGE:-agentsec-backend}:${AGENTSEC_VERSION:-latest}
+  environment: &backend-env
+    AGENTSEC_ENVIRONMENT: production
+    AGENTSEC_LOG_LEVEL: ${AGENTSEC_LOG_LEVEL:-INFO}
+    AGENTSEC_DATABASE_URL: postgresql+asyncpg://agentsec_app:${AGENTSEC_APP_DB_PASSWORD:?}@postgres:5432/agentsec
+    AGENTSEC_WORKER_DATABASE_URL: postgresql+asyncpg://agentsec_worker:${AGENTSEC_WORKER_DB_PASSWORD:?}@postgres:5432/agentsec
+    AGENTSEC_REDIS_URL: redis://:${AGENTSEC_REDIS_PASSWORD:?}@redis:6379/0
+    AGENTSEC_JWT_SECRET: ${AGENTSEC_JWT_SECRET:?}
+    AGENTSEC_MASTER_KEYS: ${AGENTSEC_MASTER_KEYS:?}
+    AGENTSEC_ACTIVE_KEY_ID: ${AGENTSEC_ACTIVE_KEY_ID:?}
+    AGENTSEC_COOKIE_SECURE: "true"
+    AGENTSEC_CORS_ORIGINS: ${AGENTSEC_CORS_ORIGINS:?}
+    AGENTSEC_OTEL_EXPORTER_ENDPOINT: ${AGENTSEC_OTEL_EXPORTER_ENDPOINT:-}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: agentsec
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      AGENTSEC_OWNER_DB_PASSWORD: ${AGENTSEC_OWNER_DB_PASSWORD:?}
+      AGENTSEC_APP_DB_PASSWORD: ${AGENTSEC_APP_DB_PASSWORD:?}
+      AGENTSEC_WORKER_DB_PASSWORD: ${AGENTSEC_WORKER_DB_PASSWORD:?}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/scripts/init-db.sql:/agentsec/init-db.sql:ro
+      - ./backend/scripts/init-roles.sh:/docker-entrypoint-initdb.d/10-agentsec.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "agentsec"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    restart: always
+    command: ["redis-server", "--requirepass", "${AGENTSEC_REDIS_PASSWORD:?}", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping"]
+      interval: 5s
+      retries: 30
+    environment:
+      REDIS_PASSWORD: ${AGENTSEC_REDIS_PASSWORD:?}
+
+  migrate:
+    <<: *hardened
+    restart: "no"
+    image: ${AGENTSEC_IMAGE:-agentsec-backend}:${AGENTSEC_VERSION:-latest}
+    command: ["sh", "-c", "alembic upgrade head && agentsec catalog-sync"]
+    environment:
+      AGENTSEC_MIGRATION_DATABASE_URL: postgresql+asyncpg://agentsec_owner:${AGENTSEC_OWNER_DB_PASSWORD:?}@postgres:5432/agentsec
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "agentsec.api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--workers", "2"]
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "agentsec.workers.celery_app", "worker", "--loglevel=info"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A agentsec.workers.celery_app inspect ping --destination celery@$$HOSTNAME --timeout 10"]
+      interval: 30s
+      timeout: 20s
+      start_period: 20s
+      retries: 3
+    deploy:
+      replicas: ${AGENTSEC_WORKERS:-2}
+      resources:
+        limits: { cpus: "2", memory: 2g }
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "agentsec.workers.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    healthcheck:
+      # Beat writes its schedule file at start and at least every three minutes while it ticks.
+      test: ["CMD-SHELL", "find /tmp -maxdepth 1 -name 'celerybeat-schedule*' -mmin -5 | grep -q ."]
+      interval: 30s
+      start_period: 20s
+      retries: 3
+
+  frontend:
+    <<: *hardened
+    image: ${AGENTSEC_WEB_IMAGE:-agentsec-frontend}:${AGENTSEC_VERSION:-latest}
+    ports: ["${AGENTSEC_WEB_PORT:-3000}:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

@@ -1,0 +1,31 @@
+# Local notes
+SPEC.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+*.tsbuildinfo
+test-results/
+playwright-report/
+
+# CLI output
+agentsec-report.*
+agentsec-findings.json
+agentsec.sarif
+
+.DS_Store
