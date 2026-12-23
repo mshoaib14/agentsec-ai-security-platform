@@ -40,7 +40,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv sync --frozen
-      - run: uv run pip-audit --skip-editable
+      # CVE-2026-137940: Pillow ImageMath divide overflow, no fixed release yet. Pillow arrives only
+      # through ReportLab; neither AgentSec nor ReportLab calls ImageMath, and AgentSec takes no image
+      # input. Remove this ignore and upgrade Pillow as soon as a fixed version is published.
+      - run: uv run pip-audit --skip-editable --ignore-vuln CVE-2026-137940
 
   node-dependencies:
     runs-on: ubuntu-latest
