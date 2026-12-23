@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --sunken: #f0f2f5;
+  --line: #e2e5ea;
+  --text: #121620;
+  --muted: #5d6675;
+  --accent: #4f46e5;
+  --accent-text: #ffffff;
+  --critical: #b42318;
+  --high: #c2410c;
+  --medium: #a16207;
+  --low: #1d4ed8;
+  --info: #475569;
+  --ok: #15803d;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0b0e14;
+  --panel: #121722;
+  --sunken: #0f131c;
+  --line: #232a37;
+  --text: #e6e9ef;
+  --muted: #8b94a5;
+  --accent: #818cf8;
+  --accent-text: #0b0e14;
+  --critical: #f97066;
+  --high: #fb923c;
+  --medium: #facc15;
+  --low: #60a5fa;
+  --info: #94a3b8;
+  --ok: #4ade80;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-critical: var(--critical);
+  --color-high: var(--high);
+  --color-medium: var(--medium);
+  --color-low: var(--low);
+  --color-info: var(--info);
+  --color-ok: var(--ok);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+table.dense th {
+  @apply px-3 py-2 text-left text-xs font-medium tracking-wide text-muted uppercase;
+}
+table.dense td {
+  @apply border-t border-line px-3 py-2 align-top text-sm;
+}
+table.dense tbody tr:hover {
+  background: var(--sunken);
+}
